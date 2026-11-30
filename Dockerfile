@@ -1,4 +1,3 @@
-
 FROM kalilinux/kali-rolling
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -6,22 +5,15 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Install dependencies + Fastfetch
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-       locales \
-       openssh-server \
-       wget \
-       ca-certificates \
-       curl \
-       gnupg \
-       fastfetch \
+       locales openssh-server wget ca-certificates curl gnupg fastfetch \
     && localedef -i en_US -c -f UTF-8 en_US.UTF-8 \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Node.js 24
 RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
-    && apt-get install -y nodejs \
-    && rm -rf /var/lib/apt/lists/*
+    && apt-get install -y nodejs
 
-# Install Cloudflared
+# Install cloudflared (AMD64, matching the existing repository setup)
 RUN wget -q \
     https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
     -O /usr/local/bin/cloudflared \
@@ -34,26 +26,56 @@ RUN mkdir -p /run/sshd \
     && sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
     && /usr/sbin/sshd -t
 
-# Setup startup script
+# Setup start script: SSHD and Cloudflared run independently.
 RUN printf '%s\n' \
     '#!/bin/bash' \
-    'set -Eeuo pipefail' \
+    'set -uo pipefail' \
+    '' \
     ': "${ROOT_PASSWORD:?Set ROOT_PASSWORD in Railway Variables}"' \
     ': "${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in Railway Variables}"' \
+    ': "${VPS_HOSTNAME:=vps}"' \
+    'printf "%s\\n" "$VPS_HOSTNAME" > /etc/hostname' \
+    'if command -v hostname >/dev/null 2>&1; then hostname "$VPS_HOSTNAME" 2>/dev/null || echo "[VPS] Kernel hostname change unavailable; using shell prompt override."; fi' \
+    'if ! grep -q "FVCKERS VPS HOSTNAME" /root/.bashrc 2>/dev/null; then' \
+    '    printf "%s\\n" "# FVCKERS VPS HOSTNAME" "export PS1=\\"\\\\u@\\${VPS_HOSTNAME:-\\\\h}:\\\\w# \\\"" >> /root/.bashrc' \
+    'fi' \
+    '' \
     'echo "root:${ROOT_PASSWORD}" | chpasswd' \
+    '' \
     'mkdir -p /run/sshd' \
     'ssh-keygen -A' \
+    '' \
     'cloudflared_supervisor() {' \
-    '  while true; do' \
-    '    echo "[Cloudflared] Starting tunnel..."' \
-    '    cloudflared tunnel --no-autoupdate run --token "$CLOUDFLARE_TUNNEL_TOKEN" || true' \
-    '    echo "[Cloudflared] Tunnel stopped. Restarting in 5 seconds..."' \
-    '    sleep 5' \
-    '  done' \
+    '    while true; do' \
+    '        echo "[Cloudflared] Starting tunnel..."' \
+    '        cloudflared tunnel --no-autoupdate run --token "$CLOUDFLARE_TUNNEL_TOKEN"' \
+    '        status=$?' \
+    '        echo "[Cloudflared] Tunnel exited with status ${status}; retrying in 5 seconds..."' \
+    '        sleep 5' \
+    '    done' \
     '}' \
+    '' \
     'cloudflared_supervisor &' \
-    'echo "[SSH] Starting SSHD..."' \
-    'exec /usr/sbin/sshd -D -e' \
+    'CF_SUPERVISOR_PID=$!' \
+    '' \
+    '/usr/sbin/sshd -D -e &' \
+    'SSHD_PID=$!' \
+    '' \
+    'shutdown() {' \
+    '    echo "[VPS] Shutting down..."' \
+    '    kill "$SSHD_PID" "$CF_SUPERVISOR_PID" 2>/dev/null || true' \
+    '    wait "$SSHD_PID" 2>/dev/null || true' \
+    '    wait "$CF_SUPERVISOR_PID" 2>/dev/null || true' \
+    '}' \
+    '' \
+    'trap shutdown TERM INT' \
+    '' \
+    'wait "$SSHD_PID"' \
+    'SSHD_STATUS=$?' \
+    '' \
+    'shutdown' \
+    'trap - TERM INT' \
+    'exit "$SSHD_STATUS"'
     > /usr/local/bin/start-vps \
     && chmod +x /usr/local/bin/start-vps
 
