@@ -28,8 +28,10 @@ RUN mkdir -p /run/sshd \
     && sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
     && /usr/sbin/sshd -t
 
+
 # Create startup script
-RUN cat > /usr/local/bin/start-vps <<'START_VPS' \
+RUN <<'DOCKER_SCRIPT'
+cat > /usr/local/bin/start-vps <<'START_VPS'
 #!/bin/bash
 set -uo pipefail
 
@@ -94,7 +96,8 @@ trap - TERM INT
 exit "$SSHD_STATUS"
 START_VPS
 
-RUN chmod +x /usr/local/bin/start-vps
+chmod +x /usr/local/bin/start-vps
+DOCKER_SCRIPT
 
 EXPOSE 22
 
