@@ -75,7 +75,7 @@ RUN printf '%s\n' \
     '' \
     'shutdown' \
     'trap - TERM INT' \
-    'exit "$SSHD_STATUS"'
+    'exit "$SSHD_STATUS"' \
     > /usr/local/bin/start-vps \
     && chmod +x /usr/local/bin/start-vps
 
