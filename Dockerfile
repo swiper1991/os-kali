@@ -26,7 +26,8 @@ RUN mkdir -p /run/sshd \
     && sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config \
     && /usr/sbin/sshd -t
 
-# Setup start script: SSHD and Cloudflared run independently.
+
+# Setup start script
 RUN printf '%s\n' \
     '#!/bin/bash' \
     'set -uo pipefail' \
@@ -34,14 +35,13 @@ RUN printf '%s\n' \
     ': "${ROOT_PASSWORD:?Set ROOT_PASSWORD in Railway Variables}"' \
     ': "${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in Railway Variables}"' \
     ': "${VPS_HOSTNAME:=vps}"' \
-    'printf "%s\\n" "$VPS_HOSTNAME" > /etc/hostname' \
-    'if command -v hostname >/dev/null 2>&1; then hostname "$VPS_HOSTNAME" 2>/dev/null || echo "[VPS] Kernel hostname change unavailable; using shell prompt override."; fi' \
+    'printf "%s\n" "$VPS_HOSTNAME" > /etc/hostname' \
+    'hostname "$VPS_HOSTNAME" 2>/dev/null || true' \
     'if ! grep -q "FVCKERS VPS HOSTNAME" /root/.bashrc 2>/dev/null; then' \
-    '    printf "%s\\n" "# FVCKERS VPS HOSTNAME" "export PS1=\\"\\\\u@\\${VPS_HOSTNAME:-\\\\h}:\\\\w# \\\"" >> /root/.bashrc' \
+    '    printf "%s\n" "# FVCKERS VPS HOSTNAME" '\''export PS1="\u㉿${VPS_HOSTNAME:-$(hostname)}:\w# "'\'' >> /root/.bashrc' \
     'fi' \
     '' \
     'echo "root:${ROOT_PASSWORD}" | chpasswd' \
-    '' \
     'mkdir -p /run/sshd' \
     'ssh-keygen -A' \
     '' \
@@ -57,7 +57,6 @@ RUN printf '%s\n' \
     '' \
     'cloudflared_supervisor &' \
     'CF_SUPERVISOR_PID=$!' \
-    '' \
     '/usr/sbin/sshd -D -e &' \
     'SSHD_PID=$!' \
     '' \
@@ -69,10 +68,8 @@ RUN printf '%s\n' \
     '}' \
     '' \
     'trap shutdown TERM INT' \
-    '' \
     'wait "$SSHD_PID"' \
     'SSHD_STATUS=$?' \
-    '' \
     'shutdown' \
     'trap - TERM INT' \
     'exit "$SSHD_STATUS"' \
